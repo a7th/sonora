@@ -55,7 +55,10 @@ impl Worker {
     pub(super) fn finish_jam_read(&mut self, read: anyhow::Result<Option<Read>>) {
         self.jam_read = None;
         match read {
-            Ok(read) => self.set_jam(read),
+            Ok(read) => {
+                let read = read.filter(|read| self.ended_jam.as_deref() != Some(read.id.as_str()));
+                self.set_jam(read);
+            }
             Err(error) => log::warn!("connect: cannot read the jam: {error}"),
         }
     }
@@ -142,7 +145,13 @@ impl Worker {
     /// Applies a start or join response, leaving empty responses for Dealer to complete.
     fn enter_jam(&mut self, result: anyhow::Result<Option<SocialSession>>) {
         match result.map_err(sign_in_error) {
-            Ok(Some(read)) => self.set_jam(Some(read_social(read, self.session.username()))),
+            Ok(Some(read)) => {
+                let read = read_social(read, self.session.username());
+                if self.ended_jam.as_deref() == Some(read.id.as_str()) {
+                    self.ended_jam = None;
+                }
+                self.set_jam(Some(read));
+            }
             Ok(None) => {}
             Err(error) => {
                 log::warn!("connect: cannot start or join the jam: {error}");
@@ -176,6 +185,7 @@ impl Worker {
             return;
         };
         let connection = self.session.connection_id();
+        let id = read.id.clone();
         match self
             .session
             .api()
@@ -183,7 +193,11 @@ impl Worker {
             .await
             .map_err(sign_in_error)
         {
-            Ok(_) => self.set_jam(None),
+            Ok(_) => {
+                log::debug!("connect: left or ended jam {id}");
+                self.ended_jam = Some(id);
+                self.set_jam(None);
+            }
             Err(error) => {
                 log::warn!("connect: cannot leave the jam: {error}");
                 self.refresh_after_leave_failure();
@@ -254,6 +268,21 @@ impl Worker {
         let session = update
             .session
             .filter(|session| !session.session_id.is_empty());
+        log::debug!(
+            "connect: jam update {:?} for {:?}, owner {:?}, {} member(s)",
+            update.reason,
+            session.as_ref().map(|session| session.session_id.as_str()),
+            session.as_ref().map(|session| session.is_session_owner),
+            session
+                .as_ref()
+                .map_or(0, |session| session.session_members.len()),
+        );
+        if session
+            .as_ref()
+            .is_some_and(|session| self.ended_jam.as_deref() == Some(session.session_id.as_str()))
+        {
+            return log::debug!("connect: ignoring an update about the jam just left");
+        }
         if ended {
             let current = self.jam.as_ref().and_then(Option::as_ref);
             if session
@@ -271,6 +300,7 @@ impl Worker {
     pub(super) fn reset_jam(&mut self) {
         self.jam = None;
         self.jam_read = None;
+        self.ended_jam = None;
     }
 
     /// Records the latest Jam snapshot for actions that need its ID or owner.
@@ -280,6 +310,18 @@ impl Worker {
             return;
         }
         let jam = read.as_ref().map(|read| read.jam.clone());
+        log::debug!(
+            "connect: jam is now {}",
+            match &read {
+                Some(read) => format!(
+                    "{} (owner {}, {} member(s))",
+                    read.id,
+                    read.jam.owner,
+                    read.jam.members.len()
+                ),
+                None => "none".to_owned(),
+            }
+        );
         self.jam = Some(read);
         self.out.send(Event::Jam(jam)).ok();
     }

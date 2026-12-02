@@ -1188,6 +1188,9 @@ impl Devices {
                     if let (Some(jam), Some(known)) = (jam.as_mut(), self.jam.as_ref())
                         && known.owner
                         && jam.link.is_none()
+                        // a Jam with someone else as its host is another Jam, never an update to
+                        // the listener's own, so it must not inherit that ownership
+                        && !jam.members.iter().any(|member| member.host && !member.you)
                     {
                         jam.owner = true;
                         jam.link = known.link.clone();
