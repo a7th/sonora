@@ -121,6 +121,7 @@ struct Worker {
     jam_read: Option<BoxFuture<'static, anyhow::Result<Option<Read>>>>,
     /// The Jam this listener last ended or left, so a late update about it cannot bring it back.
     ended_jam: Option<String>,
+    resume: Option<String>,
     active_since: Option<SystemTime>,
     claimed_at: Option<Instant>,
     /// Command ID and sender echoed in the next state update.
@@ -183,6 +184,7 @@ impl Worker {
             jam: None,
             jam_read: None,
             ended_jam: None,
+            resume: jam::load_resume(),
             active_since: None,
             claimed_at: None,
             last_command: (0, String::new()),
@@ -265,6 +267,7 @@ impl Worker {
             {
                 control(&self.session, device, command).await;
             }
+            self.resume_jam().await;
         }
         self.disconnected();
     }

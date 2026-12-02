@@ -39,6 +39,39 @@ impl Worker {
             .api()
             .join_jam(&token, &device, &connection)
             .await;
+        self.resume = None;
+        self.enter_jam(result);
+        if matches!(self.jam, Some(Some(_))) {
+            remember_jam(&token);
+        }
+    }
+
+    /// After a restart, rejoins the Jam that was left running so that the player plays it again.
+    pub(super) async fn resume_jam(&mut self) {
+        if self.resume.is_none() || !matches!(self.jam, Some(None)) {
+            return;
+        }
+        let Some(device) = self.jam_device() else {
+            return;
+        };
+        let Some(token) = self.resume.take() else {
+            return;
+        };
+        log::debug!("connect: rejoining the jam from before the restart");
+        let connection = self.session.connection_id();
+        let result = self
+            .session
+            .api()
+            .join_jam(&token, &device, &connection)
+            .await;
+        if let Err(error) = &result {
+            log::warn!("connect: cannot rejoin the earlier jam: {error}");
+            forget_jam();
+            return;
+        }
+        if matches!(result, Ok(None)) {
+            forget_jam();
+        }
         self.enter_jam(result);
     }
 
@@ -135,6 +168,11 @@ impl Worker {
             .start_jam(&device, &self.session.connection_id())
             .await;
         self.enter_jam(result);
+        if let Some(Some(read)) = &self.jam
+            && let Some(token) = read.jam.link.as_deref().and_then(token_in)
+        {
+            remember_jam(&token);
+        }
     }
 
     fn jam_failed(&self, problem: &str) {
@@ -196,6 +234,8 @@ impl Worker {
             Ok(_) => {
                 log::debug!("connect: left or ended jam {id}");
                 self.ended_jam = Some(id);
+                self.resume = None;
+                forget_jam();
                 self.set_jam(None);
             }
             Err(error) => {
@@ -290,6 +330,8 @@ impl Worker {
                 .zip(current)
                 .is_none_or(|(ended, current)| ended.session_id == current.id)
             {
+                self.resume = None;
+                forget_jam();
                 self.set_jam(None);
             }
         } else if let Some(session) = session {
@@ -421,4 +463,31 @@ fn is_path_id(id: &str, extra: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+}
+
+/// Where the token of the Jam in progress is kept, so a restart can rejoin it.
+fn resume_file() -> Option<std::path::PathBuf> {
+    dirs::data_local_dir().map(|dir| dir.join("sonora-last-jam"))
+}
+
+/// The token of the Jam that was in progress when this app last ran.
+pub(super) fn load_resume() -> Option<String> {
+    let token = std::fs::read_to_string(resume_file()?).ok()?;
+    let token = token.trim();
+    (!token.is_empty() && token.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| token.to_owned())
+}
+
+fn remember_jam(token: &str) {
+    if let Some(file) = resume_file()
+        && let Err(error) = std::fs::write(file, token)
+    {
+        log::warn!("connect: cannot remember the jam for a restart: {error}");
+    }
+}
+
+fn forget_jam() {
+    if let Some(file) = resume_file() {
+        std::fs::remove_file(file).ok();
+    }
 }
