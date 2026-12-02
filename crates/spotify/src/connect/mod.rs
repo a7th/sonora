@@ -122,6 +122,7 @@ struct Worker {
     /// The Jam this listener last ended or left, so a late update about it cannot bring it back.
     ended_jam: Option<String>,
     resume: Option<String>,
+    restored: bool,
     active_since: Option<SystemTime>,
     claimed_at: Option<Instant>,
     /// Command ID and sender echoed in the next state update.
@@ -185,6 +186,7 @@ impl Worker {
             jam_read: None,
             ended_jam: None,
             resume: jam::load_resume(),
+            restored: false,
             active_since: None,
             claimed_at: None,
             last_command: (0, String::new()),
@@ -268,6 +270,7 @@ impl Worker {
                 control(&self.session, device, command).await;
             }
             self.resume_jam().await;
+            self.restore_soloist().await;
         }
         self.disconnected();
     }
@@ -337,6 +340,31 @@ impl Worker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Once per Soloist start, asks Spotify to make the paired player the active device when none
+    /// is, so that it brings back the song it last played instead of showing nothing playing.
+    async fn restore_soloist(&mut self) {
+        if !self.soloist_ready {
+            self.restored = false;
+            return;
+        }
+        if self.restored
+            || self.mode != Mode::Observe
+            || !self.playback.device.is_empty()
+            || self.resume.is_some()
+            || !matches!(self.jam, Some(None))
+        {
+            return;
+        }
+        let Some(device) = self.soloist_device.clone() else {
+            return;
+        };
+        self.restored = true;
+        log::debug!("connect: activating the player to bring back the last song");
+        if let Err(error) = move_playback(&self.session, &device, &device).await {
+            log::warn!("connect: cannot bring back the last song: {error}");
         }
     }
 
