@@ -316,9 +316,19 @@ impl Devices {
         self.link.is_some() && self.mode != Mode::Off
     }
 
+    /// Whether a device is ready to play a group session: this app while it is listed as a
+    /// device, or the paired Soloist player once it shows up in the device list.
+    fn jam_ready(&self) -> bool {
+        match self.mode {
+            Mode::Publish => true,
+            Mode::Observe => self.roster.local.is_some(),
+            Mode::Off => false,
+        }
+    }
+
     /// Whether the device network has group sessions to start and join.
     pub fn jams(&self) -> bool {
-        self.mode == Mode::Publish && self.link.as_ref().is_some_and(|link| link.jams())
+        self.jam_ready() && self.link.as_ref().is_some_and(|link| link.jams())
     }
 
     /// Whether this app's playback is what the account's other devices are being told about.
@@ -355,7 +365,7 @@ impl Devices {
             self.asked = Some(link.to_owned());
             return;
         };
-        if self.mode != Mode::Publish {
+        if !self.jam_ready() {
             return Toasts::show(Outcome::Info, "toast-jam-needs-connect", cx);
         }
         link_to.send(Request::Peek(link.to_owned()));

@@ -451,6 +451,7 @@ impl Worker {
         };
         if observer {
             self.report_cluster(cluster).await;
+            self.begin_jam_read();
         } else {
             self.emit_roster(cluster);
             self.begin_jam_read();
@@ -479,7 +480,7 @@ impl Worker {
             for event in collection_changes(message.decode_protobuf()?) {
                 self.out.send(event).ok();
             }
-        } else if self.mode == Mode::Publish && dealer::topic(uri, JAM_TOPIC) {
+        } else if self.mode != Mode::Off && dealer::topic(uri, JAM_TOPIC) {
             self.jam_update(message);
         } else if dealer::topic(uri, PLAYLIST_TOPIC) {
             if !message.has_protobuf() {
